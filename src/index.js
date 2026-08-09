@@ -30,19 +30,29 @@ export default {
       return new Response(null, { status: 204, headers: corsHeaders });
     }
 
-    const targetUrl = 'https://setomumcskin.ehoh.net/images/Koumakyou/sakuya_niso.png';
+    const url = new URL(request.url);
+    // クエリパラメータ ?url= からターゲットを取得
+    const targetUrl = url.searchParams.get('url');
 
-    // エッジキャッシュ指定で取得
-    const response = await fetch(targetUrl, {
-      cf: { cacheEverything: true, cacheTtl: 86400 }
-    });
+    if (!targetUrl) {
+      return new Response('Missing "url" parameter', { status: 400, headers: corsHeaders });
+    }
 
-    const headers = new Headers(response.headers);
-    Object.keys(corsHeaders).forEach(k => headers.set(k, corsHeaders[k]));
+    try {
+      // 1. エッジキャッシュ指定で任意ドメインから取得
+      const response = await fetch(targetUrl, {
+        cf: { cacheEverything: true, cacheTtl: 86400 }
+      });
 
-    // ブラウザキャッシュを指定（Worker起動数を削減）
-    headers.set('Cache-Control', 'public, max-age=86400');
+      const headers = new Headers(response.headers);
+      Object.keys(corsHeaders).forEach(k => headers.set(k, corsHeaders[k]));
 
-    return new Response(response.body, { status: response.status, headers });
+      // 2. ブラウザキャッシュを指定（Worker起動数の削減）
+      headers.set('Cache-Control', 'public, max-age=86400');
+
+      return new Response(response.body, { status: response.status, headers });
+    } catch (error) {
+      return new Response('Fetch failed', { status: 500, headers: corsHeaders });
+    }
   }
 };

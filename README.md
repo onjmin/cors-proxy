@@ -1,20 +1,62 @@
 # cors-proxy
 
-外部画像へ CORS ヘッダーを付与し、2 段階キャッシュ（Cloudflare エッジ ＆ ブラウザ）によって Cloudflare Worker のリクエスト数消費を最小化して中継するプロキシマイクロサービスです。
+外部リソース（画像等）へ CORS ヘッダーを付与し、2 段階キャッシュ（Cloudflare エッジ ＆ ブラウザ）によって Cloudflare Worker のリクエスト数消費を最小化して中継する汎用プロキシマイクロサービスです。
 
 ---
 
 ## 主な機能
 
-1. **環境変数による CORS 制御**
+1. **クエリパラメータによる任意 URL の動的中継**
+   - リクエストの `?url=` クエリパラメータに対象リソースの完全な URL を渡すことで、任意のドメインのリソースを CORS ヘッダー付きで取得可能。
+   - `?url=` が未指定の場合は `400 Bad Request`、取得失敗時は `500 Internal Server Error` を返却。
+
+2. **環境変数による CORS 制御**
    - `wrangler.toml` の `ALLOWED_ORIGIN` で許可するオリジンを設定可能。
    - カンマ区切りによる**複数ドメイン指定**（例: `https://domain-a.com, https://domain-b.com`）および全許可（`*`）に対応。
    - リクエストの `Origin` ヘッダーを動的に判定し、`Vary: Origin` ヘッダーを付与してキャッシュを分離。
    - `OPTIONS`（プリフライト）リクエストには `204 No Content` で即座に応答。
 
-2. **2 段階キャッシュによる Worker コスト削減**
+3. **2 段階キャッシュによる Worker コスト削減**
    - **エッジキャッシュ（Cloudflare 側）**: `cf: { cacheEverything: true, cacheTtl: 86400 }` を指定し、オリジンサーバーへの負荷およびアクセス頻度を抑制。
    - **ブラウザキャッシュ（クライアント側）**: レスポンスに `Cache-Control: public, max-age=86400` を付与。2 回目以降のリクエストをブラウザ内完結（`200 from disk cache`）にすることで、**Worker の起動・リクエスト数カウントを削減**。
+
+---
+
+## 使い方 (Usage)
+
+プロキシ URL の `?url=` パラメータに対象リソースの完全な URL をエンコード（`encodeURIComponent`）して渡します。
+
+### URL 形式
+`https://cors-proxy.onjmin.workers.dev/?url=<対象URL>`
+
+---
+
+### コード例
+
+#### 1. JavaScript (`fetch` / Canvas / WebGL) で使用する場合
+
+```javascript
+const targetUrl = 'https://setomumcskin.ehoh.net/images/Koumakyou/sakuya_niso.png';
+const proxyUrl = `https://cors-proxy.onjmin.workers.dev/?url=${encodeURIComponent(targetUrl)}`;
+
+const response = await fetch(proxyUrl);
+const blob = await response.blob();
+const imageUrl = URL.createObjectURL(blob);
+```
+
+#### 2. HTML `<img>` タグで使用する場合
+
+```html
+<img src="https://cors-proxy.onjmin.workers.dev/?url=https%3A%2F%2Fsetomumcskin.ehoh.net%2Fimages%2FKoumakyou%2Fsakuya_niso.png" alt="proxy image" />
+```
+
+#### 3. CSS 背景画像で使用する場合
+
+```css
+.skin-preview {
+  background-image: url("https://cors-proxy.onjmin.workers.dev/?url=https%3A%2F%2Fsetomumcskin.ehoh.net%2Fimages%2FKoumakyou%2Fsakuya_niso.png");
+}
+```
 
 ---
 
@@ -26,6 +68,7 @@ cors-proxy/
 │   └── index.js             # Worker ハンドラー本体
 ├── .gitignore
 ├── package.json
+├── README.md
 ├── wrangler.toml            # Cloudflare Workers 設定ファイル
 └── wrangler.toml.example    # 設定ファイルのサンプル
 ```
@@ -66,8 +109,6 @@ pnpm start
 pnpm wrangler dev
 ```
 
-起動後、`http://localhost:8787` にアクセスして動的に CORS ヘッダーやキャッシュヘッダーが付与されているか検証できます。
-
 ---
 
 ## デプロイ手順
@@ -78,8 +119,6 @@ pnpm wrangler dev
 pnpm wrangler login
 ```
 
-ブラウザが開くので、デプロイ対象の Cloudflare アカウントで認証を完了させてください。
-
 ### 2. デプロイの実行
 
 ```bash
@@ -87,8 +126,6 @@ pnpm run deploy
 # または
 pnpm wrangler deploy
 ```
-
-デプロイ成功時、ターミナルに発行された Worker の URL（例: `https://cors-proxy.<subdomain>.workers.dev`）が表示されます。
 
 ---
 
@@ -99,17 +136,20 @@ sequenceDiagram
     autonumber
     actor Client as ブラウザ (Client)
     participant Edge as Cloudflare Edge (Worker / Cache)
-    participant Origin as 転送先サーバー
+    participant Origin as 任意ターゲットサーバー
 
-    Note over Client, Edge: 1回目のリクエスト
-    Client->>Edge: GET /
-    alt Edge キャッシュヒットなし
-        Edge->>Origin: fetch(targetUrl)
-        Origin-->>Edge: 画像データ
+    Client->>Edge: GET /?url=https%3A%2F%2F...
+    alt targetUrl 未指定
+        Edge-->>Client: 400 Bad Request ("Missing 'url' parameter")
+    else targetUrl 指定あり
+        alt Edge キャッシュヒットなし
+            Edge->>Origin: fetch(targetUrl)
+            alt 取得成功
+                Origin-->>Edge: 画像データ (200 OK)
+            else 取得失敗
+                Edge-->>Client: 500 Internal Server Error ("Fetch failed")
+            end
+        end
+        Edge-->>Client: Response (CORS Header + Cache-Control: max-age=86400)
     end
-    Edge-->>Client: Response (CORS Header + Cache-Control: max-age=86400)
-
-    Note over Client, Edge: 2回目以降のリクエスト
-    Client->>Client: ブラウザキャッシュ（200 from disk cache）
-    Note over Client: Worker は呼び出されずカウント無効化
 ```
