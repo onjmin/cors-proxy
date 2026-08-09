@@ -39,18 +39,31 @@ export default {
     }
 
     try {
-      // 1. エッジキャッシュ指定で任意ドメインから取得
+      // User-Agentが空/Bot判定で403を返すサーバー（setomumcskin.ehoh.net等）への対策
+      const userAgent = request.headers.get('User-Agent') || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+
+      const fetchHeaders = {
+        'User-Agent': userAgent,
+        'Accept': request.headers.get('Accept') || '*/*',
+      };
+
+      // 転送先リクエスト
       const response = await fetch(targetUrl, {
+        method: request.method,
+        headers: fetchHeaders,
         cf: { cacheEverything: true, cacheTtl: 86400 }
       });
 
       const headers = new Headers(response.headers);
       Object.keys(corsHeaders).forEach(k => headers.set(k, corsHeaders[k]));
 
-      // 2. ブラウザキャッシュを指定（Worker起動数の削減）
+      // ブラウザキャッシュを指定（Worker起動数の削減）
       headers.set('Cache-Control', 'public, max-age=86400');
 
-      return new Response(response.body, { status: response.status, headers });
+      // HEAD リクエストの場合は body に null を指定
+      const body = request.method === 'HEAD' ? null : response.body;
+
+      return new Response(body, { status: response.status, headers });
     } catch (error) {
       return new Response('Fetch failed', { status: 500, headers: corsHeaders });
     }
