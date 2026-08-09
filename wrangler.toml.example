@@ -1,0 +1,7 @@
+name = "cors-proxy"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+# 許容オリジン（カンマ区切りで複数指定、または '*'）
+ALLOWED_ORIGIN = "https://your-domain.com, https://another-domain.com"
